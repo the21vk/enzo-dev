@@ -361,7 +361,7 @@ int ReadFile(char *name, int Rank, int Dim[], int StartIndex[],
  
     for ( dim = 1; dim < Slab_Rank; dim++ ) {
       file_stride[dim] = 1;                   // contiguous elements
-      file_count[dim] = TempIntArray[dim-1];  // field dimensions
+      file_count[dim] = TempIntArray[Rank-dim]; // field dimensions, file order (z,y,x)
       file_offset[dim] = 0;                   // complete field, no offset
       file_block[dim] = 1;                    // single element blocks
     }

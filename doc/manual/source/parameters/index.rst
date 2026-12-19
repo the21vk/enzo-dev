@@ -5379,6 +5379,21 @@ Turbulence Simulation (60)
 
 ``TurbulenceSimulationMagneticName`` (external)
 
+``TurbulenceSimulationVectorPotential1Name``, ``TurbulenceSimulationVectorPotential2Name``, ``TurbulenceSimulationVectorPotential3Name`` (external)
+    MHD-CT only (``HydroMethod = 6``). HDF5 files holding the x, y and z
+    components of the vector potential on cell edges, with the same
+    centering as the CT electric field (``Ax`` at
+    (i, j-1/2, k-1/2), etc.; ``N+1`` edges along the two transverse
+    directions, the last being the periodic copy of the first). The
+    face-centered field is computed as ``B = Curl(A)`` with the same
+    discrete curl the CT update uses, so the initial field is
+    divergence-free to machine precision on every grid, including with
+    ``ParallelRootGridIO``. ``TurbulenceSimulationInitialMagneticField``
+    is added as a uniform field on top (default 0 in this case).
+    Cannot be combined with ``TurbulenceSimulationMagneticName``. The
+    script ``pc2enzo.py`` in the repository root writes these files from
+    a Pencil Code snapshot. Default: (undefined)
+
 ``TurbulenceSimulationInitialTemperature`` (external)    
 
 ``TurbulenceSimulationInitialDensity`` (external)

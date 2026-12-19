@@ -65,6 +65,7 @@ int grid::TurbulenceSimulationInitializeGrid(
                           float TurbulenceSimulationInitialPressure,
                           float TurbulenceSimulationInitialMagneticField[],
                           char *TurbulenceSimulationMagneticNames[],
+                          char *TurbulenceSimulationVectorPotentialNames[],
                           char *TurbulenceSimulationDensityName,
                           char *TurbulenceSimulationTotalEnergyName,
                           char *TurbulenceSimulationGasPressureName,
@@ -300,6 +301,77 @@ int grid::TurbulenceSimulationInitializeGrid(
     this->CenterMagneticField();
       }
   }
+
+  /* Or read an edge-centered vector potential and set B = Curl(A).
+
+     A[dim] is read into ElectricField[dim], which has exactly the edge
+     centering the CT scheme uses (Ex at (i, j-1/2, k-1/2), etc.), and the
+     face fields come from MHD_Curl, the same discrete curl that the CT
+     update applies to E.  The discrete divergence of a discrete curl
+     vanishes identically, so div(B) = 0 to round-off in every cell,
+     including cells on processor-grid boundaries (shared faces are built
+     from the same edge values of A).  A uniform field
+     TurbulenceSimulationInitialMagneticField is then added to the faces.
+
+     File layout for A[dim] (as written by pc2enzo.py): one HDF5 dataset
+     named like the file, shape (1, Nz+1, Ny+1, Nx+1) with the +1 dropped
+     along dim itself, i.e. the periodic copy of the first edge is
+     included at the upper end. */
+
+  int UseVectorPotential = FALSE;
+  for (dim = 0; dim < 3; dim++)
+    if (TurbulenceSimulationVectorPotentialNames[dim] != NULL)
+      UseVectorPotential = TRUE;
+
+  if (UseVectorPotential && ReadData && UseMHDCT) {
+
+    for (dim = 0; dim < 3; dim++) {
+      for (i = 0; i < ElectricSize[dim]; i++)
+        ElectricField[dim][i] = 0.0;
+      if (TurbulenceSimulationVectorPotentialNames[dim] == NULL)
+        continue;
+      /* For GridRank < 3 the unused directions have a single edge. */
+      int eStart[3], eEnd[3];
+      for (idim = 0; idim < 3; idim++) {
+        eStart[idim] = MHDeStartIndex[dim][idim];
+        eEnd[idim]   = (idim < GridRank) ? MHDeEndIndex[dim][idim]
+                                         : MHDeStartIndex[dim][idim];
+      }
+      if (ReadFile(TurbulenceSimulationVectorPotentialNames[dim], GridRank,
+                   ElectricDims[dim], eStart, eEnd, Offset,
+                   ElectricField[dim], &tempbuffer, 0, 1) == FAIL) {
+        ENZO_VFAIL("Error reading vector potential component %"ISYM".\n", dim)
+      }
+      /* Rank < 3: copy the single plane of edges along each unused
+         direction to the second one, which MHD_Curl also touches. */
+      int *eD = ElectricDims[dim];
+      for (int k = 0; k < eD[2]; k++)
+        for (int j = 0; j < eD[1]; j++)
+          for (i = 0; i < eD[0]; i++) {
+            int si = (GridRank < 1) ? 0 : i;
+            int sj = (GridRank < 2) ? eStart[1] : j;
+            int sk = (GridRank < 3) ? eStart[2] : k;
+            if (si == i && sj == j && sk == k) continue;
+            ElectricField[dim][i + eD[0]*(j + eD[1]*k)] =
+              ElectricField[dim][si + eD[0]*(sj + eD[1]*sk)];
+          }
+    }
+
+    if (this->MHD_Curl(GridStartIndex, GridEndIndex, 0) == FAIL)
+      ENZO_FAIL("Error in MHD_Curl (vector potential).\n");
+
+    for (dim = 0; dim < 3; dim++) {
+      for (i = 0; i < MagneticSize[dim]; i++)
+        MagneticField[dim][i] += TurbulenceSimulationInitialMagneticField[dim];
+      /* ElectricField is a real field from here on; do not leave A in it. */
+      for (i = 0; i < ElectricSize[dim]; i++)
+        ElectricField[dim][i] = 0.0;
+    }
+
+    if (this->CenterMagneticField() == FAIL)
+      ENZO_FAIL("Error in CenterMagneticField (vector potential).\n");
+  }
+
   /* Get RandomForcing data */
  
   if (RandomForcing == TRUE && TurbulenceSimulationRandomForcingNames[0] != NULL) {
@@ -348,7 +420,8 @@ int grid::TurbulenceSimulationInitializeGrid(
 
     if( UseMHD ){
         for( dim = 0; dim < 3; dim++){
-            if( TurbulenceSimulationMagneticNames[ dim ] == NULL)
+            if( TurbulenceSimulationMagneticNames[ dim ] == NULL &&
+                !UseVectorPotential )
                 for (i = 0; i < size; i++)
                      BaryonField[B1Num + dim ][i] =TurbulenceSimulationInitialMagneticField[dim];
         }
@@ -357,7 +430,8 @@ int grid::TurbulenceSimulationInitializeGrid(
                 BaryonField[PhiNum][i]= 0;
         }
     }
-    if( UseMHDCT == TRUE && TurbulenceSimulationMagneticNames[0] == NULL ){
+    if( UseMHDCT == TRUE && TurbulenceSimulationMagneticNames[0] == NULL &&
+        !UseVectorPotential ){
       for(int field=0;field<3;field++){
         MagneticField[field] = new float[MagneticSize[field]];
         for(i=0;i<MagneticSize[field];i++)

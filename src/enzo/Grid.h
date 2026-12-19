@@ -2516,6 +2516,7 @@ int zEulerSweep(int j, int NumberOfSubgrids, fluxes *SubgridFluxes[],
      float TurbulenceSimulationInitialPressure, \
      float TurbulenceSimulationInitialMagneticField[], \
      char *TurbulenceSimulationMagneticNames[], \
+     char *TurbulenceSimulationVectorPotentialNames[], \
      char *TurbulenceSimulationDensityName, \
      char *TurbulenceSimulationTotalEnergyName, \
      char *TurbulenceSimulationGasPressureName, \

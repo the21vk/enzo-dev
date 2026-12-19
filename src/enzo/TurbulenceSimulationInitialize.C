@@ -65,6 +65,10 @@ static char *TurbulenceSimulationGasEnergyName        = NULL;
 static char *TurbulenceSimulationVelocityNames[MAX_DIMENSION];
 static char *TurbulenceSimulationRandomForcingNames[MAX_DIMENSION];
 static char *TurbulenceSimulationMagneticNames[MAX_DIMENSION];
+/* Edge-centered vector potential (MHD-CT only).  If given, the face-centered
+   magnetic field is B = Curl(A), computed with the same discrete curl that
+   the CT update uses, so div(B) = 0 to machine precision at t = 0. */
+static char *TurbulenceSimulationVectorPotentialNames[MAX_DIMENSION];
 static int   TurbulenceSimulationSubgridsAreStatic    = TRUE;
 static int   TurbulenceSimulationNumberOfInitialGrids = 1;
  
@@ -92,23 +96,27 @@ int TurbulenceSimulationInitialize(FILE *fptr, FILE *Outfptr,
   /* declarations */
  
   char line[MAX_LINE_LENGTH];
-  int i, j, dim, gridnum, ret, SubgridsAreStatic, region;
+  int i, j, dim, gridnum = 0, ret, SubgridsAreStatic, region;
   HierarchyEntry *Subgrid;
  
   char *DensityName = NULL, *TotalEnergyName = NULL, *GasPressureName = NULL, *GasEnergyName = NULL,
        *VelocityNames[MAX_DIMENSION],
        *RandomForcingNames[MAX_DIMENSION],
-       *MagneticNames[MAX_DIMENSION];
+       *MagneticNames[MAX_DIMENSION],
+       *VectorPotentialNames[MAX_DIMENSION];
   for (dim = 0; dim < MAX_DIMENSION; dim++) {
     VelocityNames[dim] = NULL;
     RandomForcingNames[dim] = NULL;
     MagneticNames[dim] = NULL;
+    VectorPotentialNames[dim] = NULL;
   }
  
   /* Set default parameters and names */
  
-  for (dim = 0; dim < MAX_DIMENSION; dim++)
+  for (dim = 0; dim < MAX_DIMENSION; dim++) {
     TurbulenceSimulationVelocityNames[dim]       = NULL;
+    TurbulenceSimulationVectorPotentialNames[dim] = NULL;
+  }
  
   int   TurbulenceSimulationGridDimension[MAX_INITIAL_GRIDS][MAX_DIMENSION];
   int   TurbulenceSimulationGridLevel[MAX_INITIAL_GRIDS];
@@ -176,6 +184,12 @@ int TurbulenceSimulationInitialize(FILE *fptr, FILE *Outfptr,
       TurbulenceSimulationMagneticNames[1] = dummy;
     if (sscanf(line, "TurbulenceSimulationMagnetic3Name = %s", dummy) ==1)
       TurbulenceSimulationMagneticNames[2] = dummy;
+    if (sscanf(line, "TurbulenceSimulationVectorPotential1Name = %s", dummy) ==1)
+      TurbulenceSimulationVectorPotentialNames[0] = dummy;
+    if (sscanf(line, "TurbulenceSimulationVectorPotential2Name = %s", dummy) ==1)
+      TurbulenceSimulationVectorPotentialNames[1] = dummy;
+    if (sscanf(line, "TurbulenceSimulationVectorPotential3Name = %s", dummy) ==1)
+      TurbulenceSimulationVectorPotentialNames[2] = dummy;
 
     ret += sscanf(line, "TurbulenceSimulationInitialTemperature = %"FSYM,
                   &TurbulenceSimulationInitialTemperature);
@@ -257,11 +271,37 @@ int TurbulenceSimulationInitialize(FILE *fptr, FILE *Outfptr,
     TurbulenceSimulationInitialTemperature = 1.0;
   }
 
+  int UseVectorPotential = FALSE;
+  for (dim = 0; dim < MAX_DIMENSION; dim++)
+    if (TurbulenceSimulationVectorPotentialNames[dim] != NULL)
+      UseVectorPotential = TRUE;
+
+  if (UseVectorPotential) {
+    if (!UseMHDCT)
+      ENZO_FAIL("TurbulenceSimulationVectorPotentialNName requires MHD-CT (HydroMethod = 6).\n");
+    if (TurbulenceSimulationMagneticNames[0] != NULL)
+      ENZO_FAIL("Set either TurbulenceSimulationMagneticNName or "
+                "TurbulenceSimulationVectorPotentialNName, not both.\n");
+    if (TurbulenceSimulationNumberOfInitialGrids > 1)
+      ENZO_FAIL("TurbulenceSimulationVectorPotentialNName supports only one initial grid.\n");
+    /* Components needed for the active dimensions: rank 3 needs Ax,Ay,Az;
+       rank 2 needs Az (Ax, Ay optional, giving Bz); rank 1 needs Ay, Az. */
+    for (dim = 0; dim < MAX_DIMENSION; dim++)
+      if (TurbulenceSimulationVectorPotentialNames[dim] == NULL &&
+          (MetaData.TopGridRank == 3 ||
+           (MetaData.TopGridRank == 2 && dim == 2) ||
+           (MetaData.TopGridRank == 1 && dim > 0)))
+        ENZO_VFAIL("TurbulenceSimulationVectorPotential%"ISYM"Name is not set.\n", dim+1)
+  }
+
   if(UseMHD) {
     if( InitialMagneticFieldDefined != TRUE) {
-      TurbulenceSimulationInitialMagneticField[0] = 1e-8;
-      TurbulenceSimulationInitialMagneticField[1] = 1e-8;
-      TurbulenceSimulationInitialMagneticField[2] = 1e-8;
+      /* With a vector potential, the uniform field is added on top of
+         Curl(A), so default it to zero there. */
+      float B0default = (UseVectorPotential) ? 0.0 : 1e-8;
+      TurbulenceSimulationInitialMagneticField[0] = B0default;
+      TurbulenceSimulationInitialMagneticField[1] = B0default;
+      TurbulenceSimulationInitialMagneticField[2] = B0default;
     }
   }
   
@@ -319,18 +359,20 @@ int TurbulenceSimulationInitialize(FILE *fptr, FILE *Outfptr,
     MagneticNames[dim] = TurbulenceSimulationMagneticNames[dim];
 
   }
+  for (dim = 0; dim < MAX_DIMENSION; dim++)
+    VectorPotentialNames[dim] = TurbulenceSimulationVectorPotentialNames[dim];
  
   /* Initialize the root grid by reading in data. */
  
   int TotalRefinement = nint(POW(FLOAT(RefineBy),
-                                   TurbulenceSimulationGridLevel[gridnum]));
+                                   TurbulenceSimulationGridLevel[0]));  // root grid
   if (GridsList->GridData->TurbulenceSimulationInitializeGrid(
 			   TurbulenceSimulationInitialDensity,
 			   TurbulenceSimulationInitialDensityPerturbationAmplitude,
 			   TurbulenceSimulationInitialTemperature,
 			   TurbulenceSimulationInitialPressure,
 			   TurbulenceSimulationInitialMagneticField,
-			   MagneticNames,
+			   MagneticNames, VectorPotentialNames,
 			   DensityName, TotalEnergyName,GasPressureName,
 			   GasEnergyName, VelocityNames, RandomForcingNames,
 			   TurbulenceSimulationSubgridsAreStatic,
@@ -412,6 +454,10 @@ int TurbulenceSimulationInitialize(FILE *fptr, FILE *Outfptr,
     if (TurbulenceSimulationRandomForcingNames[2])
       fprintf(Outfptr, "TurbulenceSimulationRandomForcing3Name = %s\n",
 	    TurbulenceSimulationRandomForcingNames[2]);
+    for (dim = 0; dim < MAX_DIMENSION; dim++)
+      if (TurbulenceSimulationVectorPotentialNames[dim])
+        fprintf(Outfptr, "TurbulenceSimulationVectorPotential%"ISYM"Name = %s\n",
+                dim+1, TurbulenceSimulationVectorPotentialNames[dim]);
   }
  
   /* Clean up. */
@@ -456,12 +502,14 @@ int TurbulenceSimulationReInitialize(HierarchyEntry *TopGrid,
        *ParticlePositionName = NULL, *ParticleVelocityName = NULL, 
        *ParticleMassName = NULL, *VelocityNames[MAX_DIMENSION], 
     *RandomForcingNames[MAX_DIMENSION],
-    *MagneticNames[MAX_DIMENSION];
+    *MagneticNames[MAX_DIMENSION],
+    *VectorPotentialNames[MAX_DIMENSION];
 
   for (dim = 0; dim < MAX_DIMENSION; dim++) {
     VelocityNames[dim] = NULL;
     RandomForcingNames[dim] = NULL;
     MagneticNames[dim] = NULL;
+    VectorPotentialNames[dim] = NULL;
   }
  
   if (MyProcessorNumber == ROOT_PROCESSOR)
@@ -502,6 +550,7 @@ int TurbulenceSimulationReInitialize(HierarchyEntry *TopGrid,
       VelocityNames[dim]   = TurbulenceSimulationVelocityNames[dim];
       RandomForcingNames[dim] = TurbulenceSimulationRandomForcingNames[dim];
       MagneticNames[dim] = TurbulenceSimulationMagneticNames[dim];
+      VectorPotentialNames[dim] = TurbulenceSimulationVectorPotentialNames[dim];
 
     }
  
@@ -522,7 +571,7 @@ int TurbulenceSimulationReInitialize(HierarchyEntry *TopGrid,
 		        TurbulenceSimulationInitialTemperature,
 		        TurbulenceSimulationInitialPressure,
 		        TurbulenceSimulationInitialMagneticField,
-			MagneticNames,
+			MagneticNames, VectorPotentialNames,
 		        DensityName, TotalEnergyName,GasPressureName,
 		        GasEnergyName, VelocityNames, RandomForcingNames,
 			TurbulenceSimulationSubgridsAreStatic,
