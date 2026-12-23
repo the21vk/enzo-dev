@@ -110,3 +110,42 @@ Things to know:
   diffrho_hyper3 = 1e-9` at 128³) keeps it stable and otherwise ideal.
 - **Constraints:** one initial grid only, and don't also set
   `TurbulenceSimulationMagneticNName`.
+
+## Cosmology runs (ProblemType 30)
+
+The same vector-potential start works for cosmological MHD-CT runs. Add to an
+ordinary ProblemType 30 parameter file (with `HydroMethod = 6`):
+
+```
+CosmologySimulationVectorPotential1Name = Ax.h5
+CosmologySimulationVectorPotential2Name = Ay.h5
+CosmologySimulationVectorPotential3Name = Az.h5
+```
+
+**Units.** A is in **proper Gauss × box length**: B = ∇×A with derivatives in
+box units [0, 1] gives proper Gauss at the initial redshift. That is the same
+convention as `CosmologySimulationInitialUniformBField`, which is added on
+top. Enzo divides A by `MagneticUnits` itself.
+
+**Writing the files** from your own cell-centred A (numpy arrays, shape
+`(N, N, N)` in `(z, y, x)` order, in proper Gauss × box length):
+
+```python
+import pc2enzo
+pc2enzo.convert(Ax, Ay, Az, (1/N, 1/N, 1/N), "ics", centering="average")
+# writes ics/Ax.h5, Ay.h5, Az.h5 (ignore the TurbulenceSimulation snippet)
+```
+
+Passing a cell size of 1/N with the default unit box leaves A unscaled.
+
+**Requirements:** a `CosmologySimulationDensityName` file and a single initial
+grid. Nested initial grids and `PartitionNestedGrids` are not supported yet;
+Enzo stops with an error. `ParallelRootGridIO` on or off gives identical
+results.
+
+**Test.** A 32³ baryon-only box from z = 50 to 30 on 4 processes:
+- **Unit conversion:** the faces equal curl(A)/`MagneticUnits` to 1e-15.
+- **div B:** stays ≤ 2e-15.
+- **Energy:** total energy includes B²/2ρ.
+- **Flux freezing:** the code-unit field scales as (1+z)^½, i.e. proper
+  B ∝ (1+z)².
