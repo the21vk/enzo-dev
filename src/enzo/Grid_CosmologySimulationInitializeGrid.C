@@ -114,7 +114,9 @@ int grid::CosmologySimulationInitializeGrid(
 			  int CosmologySimulationManuallySetParticleMassRatio,
 			  float CosmologySimulationManualParticleMassRatio,
 			  int   CosmologySimulationCalculatePositions,
-			  float CosmologySimulationInitialUniformBField[])
+			  float CosmologySimulationInitialUniformBField[],
+			  char *CosmologySimulationVectorPotentialNames[],
+			  float CosmologySimulationVectorPotentialScale)
 {
  
   int idim, dim, i, j, vel, OneComponentPerFile, ndim, level;
@@ -538,6 +540,24 @@ int grid::CosmologySimulationInitializeGrid(
       for (i=0; i<size; i++)  BaryonField[EtaNum][i] = 0.0;
 #endif
  
+  // MHD-CT: set the face field from an edge-centered vector potential,
+  // B = Curl(A) + uniform B, with the CT scheme's own discrete curl, so
+  // div(B) = 0 to round-off on every tile.  A is scaled to code units by
+  // CosmologySimulationVectorPotentialScale (1/MagneticUnits).  This has to
+  // happen before the energy below, which adds B^2/2.
+
+  int UseVectorPotential = FALSE;
+  for (dim = 0; dim < 3; dim++)
+    if (CosmologySimulationVectorPotentialNames[dim] != NULL)
+      UseVectorPotential = TRUE;
+
+  if (UseVectorPotential && ReadData && UseMHDCT)
+    if (this->MHDCTInitializeFromVectorPotential(
+            CosmologySimulationVectorPotentialNames, Offset,
+            CosmologySimulationVectorPotentialScale,
+            CosmologySimulationInitialUniformBField) == FAIL)
+      ENZO_FAIL("Error setting B from the vector potential.\n");
+
   // If they were not read in above, set the total & gas energy fields now
  
   if (CosmologySimulationDensityName != NULL && ReadData) {
@@ -580,9 +600,11 @@ int grid::CosmologySimulationInitializeGrid(
               0.5 * BaryonField[vel+dim][i] * BaryonField[vel+dim][i];
       }
           if (UseMHD) {
-            BaryonField[iBx  ][i] = CosmologySimulationInitialUniformBField[0];
-            BaryonField[iBy  ][i] = CosmologySimulationInitialUniformBField[1];
-            BaryonField[iBz  ][i] = CosmologySimulationInitialUniformBField[2];
+            if (!UseVectorPotential) {  // else already set from Curl(A)
+              BaryonField[iBx  ][i] = CosmologySimulationInitialUniformBField[0];
+              BaryonField[iBy  ][i] = CosmologySimulationInitialUniformBField[1];
+              BaryonField[iBz  ][i] = CosmologySimulationInitialUniformBField[2];
+            }
             BaryonField[iTE][i] += 0.5*(BaryonField[iBx][i] * BaryonField[iBx][i]+
                                         BaryonField[iBy][i] * BaryonField[iBy][i]+
                                         BaryonField[iBz][i] * BaryonField[iBz][i])/
@@ -593,7 +615,7 @@ int grid::CosmologySimulationInitializeGrid(
           }
       }
 
-      if(UseMHDCT){
+      if(UseMHDCT && !UseVectorPotential){
         for(int field=0;field<3;field++)
           for(int k=0; k<MagneticDims[field][2]; k++)
             for(int j=0; j<MagneticDims[field][1]; j++)

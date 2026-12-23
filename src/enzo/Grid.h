@@ -2263,7 +2263,9 @@ int zEulerSweep(int j, int NumberOfSubgrids, fluxes *SubgridFluxes[],
 			  int CosmologySimulationManuallySetParticleMassRatio,
 			  float CosmologySimulationManualParticleMassRatio,
 			  int CosmologySimulationCalculatePositions,
-			  float CosmologySimulationInitialUniformBField[]);
+			  float CosmologySimulationInitialUniformBField[],
+			  char *CosmologySimulationVectorPotentialNames[],
+			  float CosmologySimulationVectorPotentialScale);
 
   int CosmologyReadParticles3D(
 		   char *CosmologySimulationParticleVelocityName,
@@ -3319,6 +3321,11 @@ int zEulerSweep(int j, int NumberOfSubgrids, fluxes *SubgridFluxes[],
 			fluxes *SubgridFluxes[], int level, int grid);
   int ComputeElectricField(float dT, float ** Fluxes);
   int MHD_Curl( int * Start, int * End, int Method);
+  /* B = Curl(A) + UniformB from edge-centered A in HDF5 files (problem
+     initializers); see Grid_MHDCTInitializeFromVectorPotential.C. */
+  int MHDCTInitializeFromVectorPotential(char *VectorPotentialNames[],
+                                         int Offset[], float Scale,
+                                         float UniformB[]);
   int CenterMagneticField(int * Start = NULL, int * End = NULL);
 
   int ClearAvgElectricField();

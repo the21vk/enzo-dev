@@ -217,6 +217,9 @@ int NestedCosmologySimulationInitialize(FILE *fptr, FILE *Outfptr,
       CosmologySimulationVelocityNames[0] = dummy;
     if (sscanf(line, "CosmologySimulationVelocity2Name = %s", dummy) == 1)
       CosmologySimulationVelocityNames[1] = dummy;
+    if (strstr(line, "CosmologySimulationVectorPotential") && line[0] != '#')
+      ENZO_FAIL("CosmologySimulationVectorPotentialNName is not supported with "
+                "PartitionNestedGrids (it needs a single initial grid).\n");
     if (sscanf(line, "CosmologySimulationVelocity3Name = %s", dummy) == 1)
       CosmologySimulationVelocityNames[2] = dummy;
     if (sscanf(line, "CosmologySimulationParticlePositionName = %s", dummy) == 1)

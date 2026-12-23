@@ -4826,6 +4826,25 @@ Cosmology Simulation (30)
     These are the names of the files which contain initial data for gas
     velocities. ``Velocity1`` - x-component; ``Velocity2`` - y-component;
     ``Velocity3`` - z-component. Default: none
+``CosmologySimulationInitialUniformBField`` (external)
+    Uniform magnetic field (three components) in proper Gauss at the
+    initial redshift; converted to code units by dividing by
+    ``sqrt(4 pi DensityUnits) * VelocityUnits``. Requires an MHD solver
+    (``HydroMethod`` = 4 or 6). Default: 0 0 0
+``CosmologySimulationVectorPotential[123]Name`` (external)
+    MHD-CT only (``HydroMethod = 6``). HDF5 files holding the x, y and z
+    components of the vector potential on cell edges, with the same
+    centering and file layout as
+    ``TurbulenceSimulationVectorPotential[123]Name``. Values are in proper
+    Gauss times the box length: B = Curl(A) with derivatives taken in box
+    units [0,1] gives proper Gauss at the initial redshift, the same
+    convention as ``CosmologySimulationInitialUniformBField``, which is
+    added on top. The face-centered field is computed with the CT scheme's
+    own discrete curl, so the initial field is divergence-free to machine
+    precision on every grid, with or without ``ParallelRootGridIO``.
+    Requires ``CosmologySimulationDensityName`` and a single initial grid
+    (no nested initial grids, no ``PartitionNestedGrids``).
+    Default: none
 ``CosmologySimulationParticleMassName`` (external)
     This is the name of the file which contains initial data for
     particle masses. Default: none

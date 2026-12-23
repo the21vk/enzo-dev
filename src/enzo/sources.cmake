@@ -998,6 +998,7 @@ set(ENZO_CORE_SOURCES
     Grid_CenterMagneticField.C
     Grid_ComputeElectricField.C
     Grid_MHD_Curl.C
+    Grid_MHDCTInitializeFromVectorPotential.C
     pde1dsolver_mhd.F
     pde1dsolver_mhd_ms.F
     pde1dsolver_mhd_NewMS.F

@@ -92,6 +92,14 @@ static int   CosmologySimulationCalculatePositions   = FALSE;
 
 static float CosmologySimulationInitialUniformBField[MAX_DIMENSION];  // in proper Gauss
 
+/* Edge-centered vector potential (MHD-CT only), in proper Gauss times the
+   box length (B = Curl(A) with derivatives in box units [0,1] gives proper
+   Gauss at the initial redshift, like CosmologySimulationInitialUniformBField).
+   The face field is B = Curl(A), taken with the CT scheme's own discrete curl,
+   so div(B) = 0 to machine precision.  Scale = 1/MagneticUnits. */
+static char *CosmologySimulationVectorPotentialNames[MAX_DIMENSION];
+static float CosmologySimulationVectorPotentialScale = 1.0;
+
 #ifdef TRANSFER
 static float RadHydroInitialRadiationEnergy = 1.0e-32;
 #endif
@@ -176,6 +184,7 @@ int CosmologySimulationInitialize(FILE *fptr, FILE *Outfptr,
     CosmologySimulationParticleDisplacementNames[dim] = NULL;
     CosmologySimulationVelocityNames[dim] = NULL;
     CosmologySimulationInitialUniformBField[dim] = 0.0;
+    CosmologySimulationVectorPotentialNames[dim] = NULL;
   }
  
   int   CosmologySimulationGridDimension[MAX_INITIAL_GRIDS][MAX_DIMENSION];
@@ -232,6 +241,12 @@ int CosmologySimulationInitialize(FILE *fptr, FILE *Outfptr,
       CosmologySimulationVelocityNames[1] = dummy;
     if (sscanf(line, "CosmologySimulationVelocity3Name = %s", dummy) == 1)
       CosmologySimulationVelocityNames[2] = dummy;
+    if (sscanf(line, "CosmologySimulationVectorPotential1Name = %s", dummy) == 1)
+      CosmologySimulationVectorPotentialNames[0] = dummy;
+    if (sscanf(line, "CosmologySimulationVectorPotential2Name = %s", dummy) == 1)
+      CosmologySimulationVectorPotentialNames[1] = dummy;
+    if (sscanf(line, "CosmologySimulationVectorPotential3Name = %s", dummy) == 1)
+      CosmologySimulationVectorPotentialNames[2] = dummy;
     if (sscanf(line, "CosmologySimulationParticlePositionName = %s", dummy)
 	== 1) CosmologySimulationParticlePositionName = dummy;
     if (sscanf(line, "CosmologySimulationParticleVelocityName = %s", dummy)
@@ -429,6 +444,31 @@ int CosmologySimulationInitialize(FILE *fptr, FILE *Outfptr,
     if (MyProcessorNumber == ROOT_PROCESSOR)
       printf("magnetic field: dim %"ISYM", %"FSYM" %"ESYM" \n", dim, MagneticUnits, 
 	     CosmologySimulationInitialUniformBField[dim]);
+  }
+
+  int UseVectorPotential = FALSE;
+  for (dim = 0; dim < MAX_DIMENSION; dim++)
+    if (CosmologySimulationVectorPotentialNames[dim] != NULL)
+      UseVectorPotential = TRUE;
+
+  if (UseVectorPotential) {
+    if (!UseMHDCT)
+      ENZO_FAIL("CosmologySimulationVectorPotentialNName requires MHD-CT (HydroMethod = 6).\n");
+    if (CosmologySimulationNumberOfInitialGrids > 1)
+      ENZO_FAIL("CosmologySimulationVectorPotentialNName supports only one initial grid.\n");
+    if (CosmologySimulationDensityName == NULL)
+      ENZO_FAIL("CosmologySimulationVectorPotentialNName needs CosmologySimulationDensityName.\n");
+    for (dim = 0; dim < MAX_DIMENSION; dim++)
+      if (CosmologySimulationVectorPotentialNames[dim] == NULL &&
+          (MetaData.TopGridRank == 3 ||
+           (MetaData.TopGridRank == 2 && dim == 2) ||
+           (MetaData.TopGridRank == 1 && dim > 0)))
+        ENZO_VFAIL("CosmologySimulationVectorPotential%"ISYM"Name is not set.\n", dim+1)
+    CosmologySimulationVectorPotentialScale = 1.0 / MagneticUnits;
+    if (MyProcessorNumber == ROOT_PROCESSOR)
+      printf("CosmologySimulation: B = Curl(A) from vector potential, "
+             "A scaled by 1/MagneticUnits = %"ESYM"\n",
+             CosmologySimulationVectorPotentialScale);
   }
   
 
@@ -671,7 +711,9 @@ int CosmologySimulationInitialize(FILE *fptr, FILE *Outfptr,
 			     CosmologySimulationManuallySetParticleMassRatio,
 			     CosmologySimulationManualParticleMassRatio,
 			     CosmologySimulationCalculatePositions,
-			     CosmologySimulationInitialUniformBField
+			     CosmologySimulationInitialUniformBField,
+			     CosmologySimulationVectorPotentialNames,
+			     CosmologySimulationVectorPotentialScale
 						       ) == FAIL) {
       ENZO_FAIL("Error in grid->CosmologySimulationInitializeGrid.\n");
     }
@@ -938,6 +980,10 @@ int CosmologySimulationInitialize(FILE *fptr, FILE *Outfptr,
       CSBField[dim] = CosmologySimulationInitialUniformBField[dim] * MagneticUnits;
     fprintf(Outfptr, "CosmologySimulationInitialUniformBField = ");
     WriteListOfFloats(Outfptr, 3, CSBField);
+    for (int dim = 0; dim < MAX_DIMENSION; dim++)
+      if (CosmologySimulationVectorPotentialNames[dim])
+        fprintf(Outfptr, "CosmologySimulationVectorPotential%"ISYM"Name = %s\n",
+                dim+1, CosmologySimulationVectorPotentialNames[dim]);
 
   }
  
@@ -1084,7 +1130,9 @@ int CosmologySimulationReInitialize(HierarchyEntry *TopGrid,
 			     CosmologySimulationManuallySetParticleMassRatio,
 			     CosmologySimulationManualParticleMassRatio,
 			     CosmologySimulationCalculatePositions,
-			     CosmologySimulationInitialUniformBField
+			     CosmologySimulationInitialUniformBField,
+			     CosmologySimulationVectorPotentialNames,
+			     CosmologySimulationVectorPotentialScale
 						       ) == FAIL) {
       ENZO_FAIL("Error in grid->CosmologySimulationInitializeGrid.\n");
     }
