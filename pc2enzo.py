@@ -12,8 +12,8 @@ on every grid and processor tile.
 Usage:
   python pc2enzo.py --pc-dir /path/to/pencil/data --ivar 0 --out-dir ICs
   # optional: --hydro            also write Density / x,y,z-velocity
-  #           --centering average  place A on true edge positions (2nd order)
-  #           --normalization athena  reproduce pc2pp.py's B exactly
+  #           --centering average  interpolate A to true edge positions
+  #                                (matches Pencil's B much better, see below)
 
 Then run Enzo from --out-dir with the parameters in pc2enzo_params.enzo merged
 into your parameter file.
@@ -25,9 +25,16 @@ Edge placement (Enzo's centering, numpy order (z, y, x)):
 The upper "+1" layer is the periodic copy of the first one.
 
 --centering shift (default) puts Pencil's cell-centred value A[k,j,i] on the
-edge with the same index.  That is what pc2pp.py does for Athena++ (forward
-differences of A), so both codes start from the same discrete B.
---centering average interpolates A to the true edge positions instead.
+edge with the same index, without interpolation.  That is what pc2pp.py does
+for Athena++, so both codes start from the same discrete B (up to a constant:
+pc2pp.py writes Delta A without dividing by dx).  But the two terms of each
+curl component then sit half a cell apart in different directions (e.g. dAz/dy
+at y+1/2 and dAy/dz at z+1/2 in Bx), so B is not Pencil's B at any one point.
+For structures a few cells wide this is a large error (22% rms for 32^3 flux
+rings).
+--centering average interpolates A to the true edge positions instead, so
+Enzo cell (i,j,k) is Pencil cell (i,j,k) and B agrees with Pencil's B to the
+accuracy of Enzo's 2nd-order curl (7% rms for the same flux rings).
 Either way, B = curl(A) is exactly divergence-free in the discrete sense.
 """
 
@@ -117,8 +124,7 @@ def write_enzo_field(path, data, dataset_name):
 
 
 def convert(Ax, Ay, Az, dx_pc, out_dir, enzo_domain=(1.0, 1.0, 1.0),
-            centering="shift", normalization="physical", hydro=None,
-            prefix=""):
+            centering="shift", hydro=None, prefix=""):
     """Write Enzo IC files from cell-centred A (each (nz, ny, nx)).
 
     dx_pc: Pencil cell widths (dx, dy, dz).
@@ -130,21 +136,14 @@ def convert(Ax, Ay, Az, dx_pc, out_dir, enzo_domain=(1.0, 1.0, 1.0),
     N = (nx, ny, nz)
     dx_en = tuple(enzo_domain[d] / N[d] for d in range(3))
 
-    if normalization == "physical":
-        # B_enzo = Delta(A_enzo)/dx_enzo should equal Delta(A_pc)/dx_pc.
-        r = [dx_en[d] / dx_pc[d] for d in range(rank)]
-        if not np.allclose(r, r[0], rtol=1e-12):
-            raise ValueError("Enzo/Pencil cell-size ratio differs between axes "
-                             f"({r}); choose --enzo-domain proportional to the "
-                             "Pencil box so lengths are rescaled isotropically.")
-        scale = r[0]
-    elif normalization == "athena":
-        # pc2pp.py sets B = Delta(A) without dividing by dx.
-        if not np.allclose(dx_en[:rank], dx_en[0], rtol=1e-12):
-            raise ValueError("--normalization athena needs cubic Enzo cells.")
-        scale = dx_en[0]
-    else:
-        raise ValueError("normalization must be 'physical' or 'athena'")
+    # Rescale A with the box so that B keeps its Pencil value:
+    # B_enzo = Delta(A_enzo)/dx_enzo must equal Delta(A_pc)/dx_pc.
+    r = [dx_en[d] / dx_pc[d] for d in range(rank)]
+    if not np.allclose(r, r[0], rtol=1e-12):
+        raise ValueError("Enzo/Pencil cell-size ratio differs between axes "
+                         f"({r}); choose --enzo-domain proportional to the "
+                         "Pencil box so lengths are rescaled isotropically.")
+    scale = r[0]
 
     ex, ey, ez = edge_vector_potential(Ax * scale, Ay * scale, Az * scale,
                                        centering)
@@ -178,8 +177,11 @@ def convert(Ax, Ay, Az, dx_pc, out_dir, enzo_domain=(1.0, 1.0, 1.0),
     bmax = max(np.abs(bx).max(), np.abs(by).max(), np.abs(bz).max())
     diag = {
         "rank": rank, "dims": N, "scale_applied_to_A": scale,
-        "B_rms_faces": float(np.sqrt(np.mean(np.concatenate(
-            [bx.ravel(), by.ravel(), bz.ravel()]) ** 2))),
+        # |B| rms over the N^3 faces of each component (periodic copy dropped),
+        # comparable with Pencil's brms.
+        "B_rms": float(np.sqrt(
+            np.mean(bx[:, :, :-1] ** 2) + np.mean(by[:, :-1, :] ** 2)
+            + np.mean((bz[:-1] if rank == 3 else bz) ** 2))),
         "max_rel_divB": float(np.abs(div).max() * min(dx_en[:rank]) / bmax)
         if bmax > 0 else 0.0,
     }
@@ -248,12 +250,9 @@ def parse_args():
                    help="Enzo DomainRightEdge (domain starts at 0); one value "
                         "or one per axis. Default 1.0")
     p.add_argument("--centering", choices=["shift", "average"], default="shift",
-                   help="shift: same as pc2pp.py (default); average: "
-                        "interpolate A to true edge positions")
-    p.add_argument("--normalization", choices=["physical", "athena"],
-                   default="physical",
-                   help="physical: B = curl A in Pencil units (default); "
-                        "athena: B = Delta A, as pc2pp.py writes it")
+                   help="shift: same discrete field as pc2pp.py for Athena++ "
+                        "(default); average: interpolate A to the true edge "
+                        "positions, matching Pencil's B")
     p.add_argument("--hydro", action="store_true",
                    help="Also write density and velocity from the snapshot")
     p.add_argument("--pencil-python", default=None,
@@ -306,12 +305,12 @@ def main():
         hydro = {"density": rho, "velocity": tuple(var.uu)}
 
     diag = convert(Ax, Ay, Az, dx_pc, args.out_dir, tuple(dom),
-                   args.centering, args.normalization, hydro, args.prefix)
+                   args.centering, hydro, args.prefix)
 
     print(f"Wrote Enzo ICs to {args.out_dir} (rank {diag['rank']}, "
           f"dims {diag['dims'][:diag['rank']]})")
     print(f"  A scaled by {diag['scale_applied_to_A']:.6g}; "
-          f"B_rms on faces = {diag['B_rms_faces']:.6g}")
+          f"|B| rms on faces = {diag['B_rms']:.6g} (cf. Pencil's brms)")
     print(f"  max |div B| dx / max|B| with Enzo's operators = "
           f"{diag['max_rel_divB']:.3e}")
     print(f"  parameter snippet: "
